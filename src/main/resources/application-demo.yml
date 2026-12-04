@@ -1,0 +1,4 @@
+# Demo data: SPRING_PROFILES_ACTIVE=demo ./mvnw spring-boot:run
+stockflow:
+  analytics:
+    demo-history-days: 180

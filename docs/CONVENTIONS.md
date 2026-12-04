@@ -32,6 +32,16 @@ Rules this codebase follows. New code should look like the code around it.
   rows is either "not enough stock" (reserve) or a bug (`requireUpdated`).
 - Order status changes lock the order row first (ADR 0004).
 
+## Events and Kafka
+
+- Modules publish events through the outbox (ADR 0002); never call `KafkaTemplate` from business code.
+- A consumer owns its view of the message (`OrderEvent` in analytics), ignores unknown fields and
+  has a contract test against the producer's type.
+- Consumers are idempotent: record what was processed in the same transaction as the effect
+  (ADR 0005). Kafka delivers at least once.
+- A message that cannot be processed goes to a dead-letter topic with an error log; it must never
+  block the partition.
+
 ## Tests
 
 - Unit tests (`*Test`) are for pure logic: aggregates, value objects, the state machine.

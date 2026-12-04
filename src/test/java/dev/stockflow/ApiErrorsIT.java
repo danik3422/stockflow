@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -128,6 +129,25 @@ class ApiErrorsIT extends IntegrationTest {
 		assertProblem(response, HttpStatus.CONFLICT);
 		assertThat(response.getBody().get("detail").toString()).isEqualTo("SKU already exists: " + sku)
 			.doesNotContainIgnoringCase("sql");
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = { "sku=A&from=2026-03-02&to=2026-03-01", "sku=A&from=2025-01-01&to=2026-01-02",
+			"sku=A&from=yesterday&to=2026-03-01", "from=2026-03-01&to=2026-03-02", "sku=&from=2026-03-01&to=2026-03-02" })
+	void invalidSalesQueryIsBadRequest(String query) {
+		var response = http.get().uri("/api/analytics/daily-sales?" + query).retrieve().toEntity(JSON_OBJECT);
+
+		assertProblem(response, HttpStatus.BAD_REQUEST);
+	}
+
+	@Test
+	void salesQueryOfExactly366DaysIsAllowed() {
+		var response = http.get()
+			.uri("/api/analytics/daily-sales?sku=A&from=2024-01-01&to=2024-12-31")
+			.retrieve()
+			.toBodilessEntity();
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
 	}
 
 	private static void assertProblem(ResponseEntity<Map<String, Object>> response, HttpStatus expected) {

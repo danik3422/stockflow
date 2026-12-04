@@ -82,13 +82,14 @@ class OutboxToKafkaIT extends IntegrationTest {
 				.single()).isZero());
 	}
 
-	/** Polls the topic until {@code count} events for this order arrived; asserts the record key. */
+	/** Polls the topic until {@code count} events keyed by this order arrived. */
 	private List<OrderStatusChanged> awaitEvents(UUID orderId, int count) {
 		await().atMost(30, SECONDS).pollInSameThread().pollInterval(Duration.ZERO).until(() -> {
 			for (var record : consumer.poll(Duration.ofMillis(200))) {
-				var event = json.readValue(record.value(), OrderStatusChanged.class);
-				if (event.orderId().equals(orderId)) {
-					assertThat(record.key()).isEqualTo(orderId.toString());
+				// Filter by key before parsing: other tests put foreign (even malformed) records on the topic.
+				if (orderId.toString().equals(record.key())) {
+					var event = json.readValue(record.value(), OrderStatusChanged.class);
+					assertThat(event.orderId()).isEqualTo(orderId);
 					received.add(event);
 				}
 			}

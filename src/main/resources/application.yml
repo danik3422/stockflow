@@ -21,6 +21,9 @@ spring:
       acks: all
       properties:
         enable.idempotence: true
+    consumer:
+      # A new consumer group (e.g. a rebuilt read model) starts from the oldest event, not the newest.
+      auto-offset-reset: earliest
   modulith:
     events:
       externalization:
@@ -46,3 +49,10 @@ stockflow:
     payment-timeout: 15m
     expiry-check-interval: 30s
     expiry-batch-size: 100
+  analytics:
+    topic: stockflow.orders
+    dead-letter-topic: stockflow.orders.analytics-dlt
+    zone: Europe/Warsaw
+    retries: 3
+    retry-interval: 1s
+    demo-history-days: 0

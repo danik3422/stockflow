@@ -29,7 +29,8 @@ flowchart LR
     orders -->|same transaction| db[(PostgreSQL<br/>orders, stock_item,<br/>event_publication = outbox)]
     inventory --> db
     db -.->|after commit| kafka[[Kafka<br/>stockflow.orders]]
-    kafka -.-> consumers[analytics, AI forecast, ...]
+    kafka -.->|"consumer group,<br/>deduplicated"| analytics[analytics module<br/>daily sales]
+    analytics --> db
 ```
 
 ### Key design decisions
@@ -41,6 +42,7 @@ flowchart LR
 | Client retries create duplicate orders | `Idempotency-Key` header, unique index, request hash check | [OrderService](src/main/java/dev/stockflow/orders/internal/OrderService.java) |
 | Invalid status changes | Explicit state machine, illegal transitions → `409` | [OrderStatus](src/main/java/dev/stockflow/orders/OrderStatus.java) |
 | Payment and timeout job racing on one order | Order row locked before stock is touched | [ADR 0004](docs/adr/0004-locking-order-status-changes.md) |
+| Kafka redelivers events | Consumer records `(order, status)` in the same transaction as the counters; duplicates change nothing, bad events go to a dead-letter topic | [ADR 0005](docs/adr/0005-analytics-read-model-from-kafka.md) |
 | Deadlocks on multi-line orders | Lines reserved in SKU order, all or nothing | [InventoryService](src/main/java/dev/stockflow/inventory/internal/InventoryService.java) |
 
 ### Order state machine
@@ -104,10 +106,16 @@ curl -s -X POST localhost:8080/api/orders/{id}/ship
 | `GET /api/inventory/{sku}/movements?after=&limit=` | stock journal (paged): every receipt, reservation, release and shipment |
 | `POST /api/inventory`, `POST /api/inventory/{sku}/restock` | add product / add stock |
 | `PUT /api/inventory/{sku}/reorder-point` | change when a product counts as low stock |
+| `GET /api/analytics/daily-sales?sku=&from=&to=` | units ordered, rejected, cancelled and shipped per day (max 366 days) |
+| `GET /actuator/modulith` | module structure at runtime |
 
 Reserved orders must be paid within 15 minutes (`stockflow.orders.payment-timeout`). A background
 job cancels overdue orders and returns their stock.
-| `GET /actuator/modulith` | module structure at runtime |
+
+To get a few months of sales history for every product (for charts and forecasts), start with the
+`demo` profile: `SPRING_PROFILES_ACTIVE=demo ./mvnw spring-boot:run`. It fills past days that have
+no figures yet; days with real sales are left alone. Demo only: generated and real figures are not
+told apart.
 
 ## Tests
 
@@ -129,12 +137,16 @@ Coverage report: `target/site/jacoco/index.html`. The build fails below 80% line
 | `PaymentTimeoutIT` | unpaid orders are cancelled after the deadline; a payment racing the job, or two job instances, never release stock twice |
 | `StockJournalIT` | every stock change is journaled with its order; a rejected order leaves no trace |
 | `ReorderPointIT` | products show up as low stock exactly when they reach the reorder point |
+| `SalesProjectionIT` | orders reach daily sales through Kafka; a redelivered event counts once; a malformed one goes to the dead-letter topic without blocking the next; days follow the shop's time zone |
+| `SalesHistoryGeneratorIT`, `DemandModelTest` | demo history is reproducible, realistic (weekly pattern, trend) and never overwrites real sales |
+| `OrderEventContractTest` | analytics reads exactly the JSON the orders module publishes |
 | `OrderTest`, `OrderLineTest`, `OrderStatusTest` | the aggregate, its value objects, and all 36 state transitions against the spec |
 
 ## Roadmap
 
 - [x] **Core:** modules, order state machine, idempotency, oversell protection, outbox → Kafka, CI
 - [x] **Warehouse basics:** payment timeout, stock journal, reorder points, Swagger UI, coverage gate
+- [x] **Analytics:** Kafka consumer → daily sales read model, idempotent, dead-letter topic, demo history
 - [ ] **Observability:** Micrometer metrics, tracing, k6 load test with p95 numbers
 - [ ] **AI:** natural-language questions about the data (read-only SQL with guardrails), reorder
   forecast, PL/EN product descriptions. Spring AI, local and free via Ollama
@@ -149,5 +161,6 @@ Full product description (RU): [docs/PROJECT.md](docs/PROJECT.md)
 - [0002 Transactional outbox](docs/adr/0002-transactional-outbox.md)
 - [0003 Oversell protection](docs/adr/0003-oversell-protection.md)
 - [0004 Locking order status changes](docs/adr/0004-locking-order-status-changes.md)
+- [0005 Analytics read model fed from Kafka](docs/adr/0005-analytics-read-model-from-kafka.md)
 
 Code conventions: [docs/CONVENTIONS.md](docs/CONVENTIONS.md)
