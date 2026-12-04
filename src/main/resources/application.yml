@@ -1,0 +1,36 @@
+spring:
+  application:
+    name: stockflow
+  datasource:
+    url: jdbc:postgresql://localhost:5432/stockflow
+    username: stockflow
+    password: stockflow
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: none # Flyway owns the schema
+  flyway:
+    locations: classpath:db/migration
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+  modulith:
+    events:
+      externalization:
+        enabled: true
+      # Re-send outbox entries that were stored but not yet delivered when the app stopped.
+      republish-outstanding-events-on-restart: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,modulith
+
+springdoc:
+  swagger-ui:
+    operations-sorter: method
+    tags-sorter: alpha
