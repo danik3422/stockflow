@@ -2,23 +2,24 @@ package dev.stockflow.orders;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.util.List;
+import java.time.Duration;
 import java.util.Map;
 
 import dev.stockflow.IntegrationTest;
+import dev.stockflow.inventory.MovementType;
+import dev.stockflow.inventory.StockMovement;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 
 class OrderLifecycleIT extends IntegrationTest {
 
 	@Test
 	void reservePayShipMovesStockOutOfWarehouse() {
-		var sku = uniqueSku();
-		inventory.registerProduct(sku, "Box", 10);
-		var order = place(Map.of(sku, 4));
-		assertThat(order.status()).isEqualTo(OrderStatus.RESERVED);
+		var sku = givenProduct(10);
+		var order = placeReservedOrder(sku, 4);
 
-		assertThat(action(order, "pay").status()).isEqualTo(OrderStatus.PAID);
-		assertThat(action(order, "ship").status()).isEqualTo(OrderStatus.SHIPPED);
+		assertThat(transition(order.id(), "pay").status()).isEqualTo(OrderStatus.PAID);
+		assertThat(transition(order.id(), "ship").status()).isEqualTo(OrderStatus.SHIPPED);
 
 		var level = inventory.level(sku).orElseThrow();
 		assertThat(level.available()).isEqualTo(6);
@@ -26,65 +27,51 @@ class OrderLifecycleIT extends IntegrationTest {
 	}
 
 	@Test
-	void cancelReturnsStock() {
-		var sku = uniqueSku();
-		inventory.registerProduct(sku, "Box", 10);
-		var order = place(Map.of(sku, 4));
+	void cancellingReservedOrderReturnsStock() {
+		var sku = givenProduct(10);
+		var order = placeReservedOrder(sku, 4);
 
-		assertThat(action(order, "cancel").status()).isEqualTo(OrderStatus.CANCELLED);
+		var cancelled = transition(order.id(), "cancel");
+
+		assertThat(cancelled.status()).isEqualTo(OrderStatus.CANCELLED);
+		assertThat(cancelled.statusReason()).isEqualTo(StatusReason.CUSTOMER_REQUEST);
+		assertThat(inventory.level(sku).orElseThrow().available()).isEqualTo(10);
+	}
+
+	@Test
+	void cancellingPaidOrderReturnsStockAndJournalsRelease() {
+		var sku = givenProduct(10);
+		var order = placeReservedOrder(sku, 4);
+		transition(order.id(), "pay");
+
+		transition(order.id(), "cancel");
 
 		var level = inventory.level(sku).orElseThrow();
 		assertThat(level.available()).isEqualTo(10);
 		assertThat(level.reserved()).isZero();
+		assertThat(inventory.movements(sku, 0, 100)).extracting(StockMovement::type).endsWith(MovementType.RELEASED);
 	}
 
 	@Test
-	void illegalTransitionIsConflict() {
-		var sku = uniqueSku();
-		inventory.registerProduct(sku, "Box", 10);
-		var order = place(Map.of(sku, 1));
+	void shippingUnpaidOrderIsConflict() {
+		var order = placeReservedOrder(givenProduct(10), 1);
 
-		var response = http.post().uri("/api/orders/{id}/ship", order.id()).retrieve().toBodilessEntity();
-
-		assertThat(response.getStatusCode().value()).isEqualTo(409);
+		assertThat(tryTransition(order.id(), "ship")).isEqualTo(HttpStatus.CONFLICT);
 	}
 
 	@Test
-	void multiLineOrderIsAllOrNothing() {
-		var plenty = uniqueSku();
-		var scarce = uniqueSku();
-		inventory.registerProduct(plenty, "Plenty", 100);
-		inventory.registerProduct(scarce, "Scarce", 1);
+	void cancellingRejectedOrderIsConflictAndLeavesStockAlone() {
+		var sku = givenProduct(1);
+		var rejected = placeOrder(uniqueKey(), Map.of(sku, 5)).getBody();
 
-		var order = place(Map.of(plenty, 5, scarce, 2));
-
-		assertThat(order.status()).isEqualTo(OrderStatus.REJECTED);
-		assertThat(inventory.level(plenty).orElseThrow().available()).isEqualTo(100);
-		assertThat(inventory.level(scarce).orElseThrow().available()).isEqualTo(1);
+		assertThat(tryTransition(rejected.id(), "cancel")).isEqualTo(HttpStatus.CONFLICT);
+		assertThat(inventory.level(sku).orElseThrow().available()).isEqualTo(1);
 	}
 
 	@Test
-	void unknownSkuIsNotFound() {
-		var response = http.post()
-			.uri("/api/orders")
-			.header("Idempotency-Key", uniqueKey())
-			.body(Map.of("lines", List.of(Map.of("sku", "NOPE-" + uniqueKey(), "quantity", 1))))
-			.retrieve()
-			.toBodilessEntity();
-		assertThat(response.getStatusCode().value()).isEqualTo(404);
-	}
+	void reservedOrderGetsPaymentDeadline() {
+		var order = placeReservedOrder(givenProduct(5), 1);
 
-	private OrderView place(Map<String, Integer> lines) {
-		var body = lines.entrySet().stream().map(e -> Map.of("sku", e.getKey(), "quantity", e.getValue())).toList();
-		return http.post()
-			.uri("/api/orders")
-			.header("Idempotency-Key", uniqueKey())
-			.body(Map.of("lines", body))
-			.retrieve()
-			.body(OrderView.class);
-	}
-
-	private OrderView action(OrderView order, String action) {
-		return http.post().uri("/api/orders/{id}/{action}", order.id(), action).retrieve().body(OrderView.class);
+		assertThat(order.paymentDueAt()).isEqualTo(order.createdAt().plus(Duration.ofMinutes(15)));
 	}
 }

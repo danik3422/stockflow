@@ -9,6 +9,7 @@ import dev.stockflow.orders.OrderStatus;
 import dev.stockflow.orders.OrderView;
 import dev.stockflow.orders.Orders;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Positive;
@@ -30,13 +31,17 @@ class OrderController {
 	static final String IDEMPOTENCY_KEY = "Idempotency-Key";
 	static final String REPLAYED = "Idempotent-Replayed";
 
+	/** Caps a line so that summing duplicate SKUs (at most 50 lines) can never overflow an int. */
+	static final int MAX_QUANTITY_PER_LINE = 10_000;
+
 	private final Orders orders;
 
 	OrderController(Orders orders) {
 		this.orders = orders;
 	}
 
-	record LineRequest(@NotBlank String sku, @Positive int quantity) {
+	record LineRequest(@NotBlank @Size(max = OrderLine.MAX_SKU_LENGTH) String sku,
+			@Positive @Max(MAX_QUANTITY_PER_LINE) int quantity) {
 	}
 
 	record PlaceOrderRequest(@NotEmpty @Size(max = 50) List<@Valid LineRequest> lines) {
@@ -44,10 +49,10 @@ class OrderController {
 
 	/**
 	 * 201 — reserved, 409 — rejected (not enough stock). A replay with the same key returns the
-	 * original order with {@code Idempotent-Replayed: true}.
+	 * original order with {@code Idempotent-Replayed: true}. Lines with the same SKU are merged.
 	 */
 	@PostMapping
-	ResponseEntity<OrderView> place(@RequestHeader(IDEMPOTENCY_KEY) String key,
+	ResponseEntity<OrderView> place(@RequestHeader(IDEMPOTENCY_KEY) @Size(max = Orders.MAX_IDEMPOTENCY_KEY_LENGTH) String key,
 			@Valid @RequestBody PlaceOrderRequest body) {
 		var lines = body.lines()
 			.stream()

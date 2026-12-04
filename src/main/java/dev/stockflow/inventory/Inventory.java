@@ -1,99 +1,55 @@
 package dev.stockflow.inventory;
 
-import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
-
-import dev.stockflow.inventory.internal.StockRepository;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
+import java.util.UUID;
 
 /**
- * Public API of the inventory module.
+ * Public API of the inventory module: the only way to read or change stock.
  * <p>
- * Overselling is prevented by a single conditional UPDATE per line
- * ({@code ... WHERE available >= :qty}), so the check and the decrement are one atomic step in
- * PostgreSQL. A {@code CHECK (available >= 0)} constraint backs it up. See ADR 0003.
+ * Overselling is impossible by construction: a reservation is one conditional UPDATE per line
+ * ({@code ... WHERE available >= :qty}), backed by a {@code CHECK (available >= 0)}. Every change is
+ * written to the stock journal in the same transaction. See ADR 0003.
+ * <p>
+ * Arguments are checked: quantities must be positive (reorder points and initial stock may be
+ * zero) and SKUs at most 64 characters. Violations throw {@link IllegalArgumentException}; the
+ * REST layer validates requests before they get here.
  */
-@Service
-public class Inventory {
+public interface Inventory {
 
-	private final StockRepository stock;
+	/** @throws SkuAlreadyExistsException if the SKU is already registered */
+	StockLevel registerProduct(String sku, String name, int initialQuantity, int reorderPoint);
 
-	Inventory(StockRepository stock) {
-		this.stock = stock;
-	}
+	/** Adds a supplier delivery to available stock. */
+	StockLevel restock(String sku, int quantity);
 
-	@Transactional
-	public StockLevel registerProduct(String sku, String name, int initialQuantity) {
-		if (initialQuantity < 0) {
-			throw new IllegalArgumentException("initialQuantity must not be negative");
-		}
-		stock.insert(sku, name, initialQuantity);
-		return level(sku).orElseThrow();
-	}
+	StockLevel changeReorderPoint(String sku, int reorderPoint);
 
-	@Transactional
-	public StockLevel restock(String sku, int quantity) {
-		if (quantity <= 0) {
-			throw new IllegalArgumentException("quantity must be positive");
-		}
-		if (stock.addAvailable(sku, quantity) == 0) {
-			throw new UnknownSkuException(sku);
-		}
-		return level(sku).orElseThrow();
-	}
+	Optional<StockLevel> level(String sku);
 
-	@Transactional(readOnly = true)
-	public Optional<StockLevel> level(String sku) {
-		return stock.find(sku);
-	}
+	List<StockLevel> levels();
 
-	@Transactional(readOnly = true)
-	public List<StockLevel> levels() {
-		return stock.findAll();
-	}
+	/** Products whose available stock is at or below their reorder point. */
+	List<StockLevel> lowStock();
 
 	/**
-	 * Reserves every line or nothing. Must run inside the caller's transaction so the reservation
-	 * commits or rolls back together with the order.
-	 * <p>
-	 * Lines are processed in SKU order so two concurrent multi-line orders lock rows in the same
-	 * order and cannot deadlock.
+	 * One page of a SKU's stock journal, oldest first.
 	 *
-	 * @return {@code true} if all lines were reserved, {@code false} if any SKU lacked stock (in
-	 * which case lines reserved so far are released again)
+	 * @param afterId return movements with a larger id (0 for the first page)
 	 */
-	@Transactional(propagation = Propagation.MANDATORY)
-	public boolean tryReserve(List<ReservationLine> lines) {
-		var sorted = lines.stream().sorted(Comparator.comparing(ReservationLine::sku)).toList();
-		for (int i = 0; i < sorted.size(); i++) {
-			var line = sorted.get(i);
-			if (stock.reserve(line.sku(), line.quantity()) == 0) {
-				if (stock.find(line.sku()).isEmpty()) {
-					throw new UnknownSkuException(line.sku());
-				}
-				sorted.subList(0, i).forEach(done -> stock.unreserve(done.sku(), done.quantity()));
-				return false;
-			}
-		}
-		return true;
-	}
+	List<StockMovement> movements(String sku, long afterId, int limit);
 
-	/** Returns reserved units to available stock (order cancelled). */
-	@Transactional(propagation = Propagation.MANDATORY)
-	public void release(List<ReservationLine> lines) {
-		lines.stream()
-			.sorted(Comparator.comparing(ReservationLine::sku))
-			.forEach(line -> stock.unreserve(line.sku(), line.quantity()));
-	}
+	/**
+	 * Reserves every line or nothing, inside the caller's transaction.
+	 *
+	 * @return {@code false} if any SKU lacks stock; nothing is reserved in that case
+	 * @throws UnknownSkuException if a SKU does not exist
+	 */
+	boolean tryReserve(UUID orderId, List<ReservationLine> lines);
 
-	/** Reserved units leave the warehouse (order shipped). */
-	@Transactional(propagation = Propagation.MANDATORY)
-	public void commitShipment(List<ReservationLine> lines) {
-		lines.stream()
-			.sorted(Comparator.comparing(ReservationLine::sku))
-			.forEach(line -> stock.ship(line.sku(), line.quantity()));
-	}
+	/** Returns reserved units to available stock (order cancelled). Runs in the caller's transaction. */
+	void release(UUID orderId, List<ReservationLine> lines);
+
+	/** Reserved units leave the warehouse (order shipped). Runs in the caller's transaction. */
+	void commitShipment(UUID orderId, List<ReservationLine> lines);
 }

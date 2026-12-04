@@ -21,6 +21,11 @@ Use the Spring Modulith event publication registry as a transactional outbox:
    completed.
 4. Undelivered rows are re-sent on restart
    (`spring.modulith.events.republish-outstanding-events-on-restart=true`).
+5. Delivered rows are deleted (`spring.modulith.events.completion-mode=delete`), so the table only
+   holds what is still in flight.
+
+The registry is the JPA one (`spring-modulith-starter-jpa`). The `event_publication` table is
+created by Flyway (V2) with the columns of the official PostgreSQL schema of Spring Modulith 2.1.
 
 ## Consequences
 

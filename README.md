@@ -38,9 +38,10 @@ flowchart LR
 | --- | --- | --- |
 | Overselling under concurrency | One `UPDATE ... WHERE available >= :q` per line + `CHECK (available >= 0)` | [ADR 0003](docs/adr/0003-oversell-protection.md), [StockRepository](src/main/java/dev/stockflow/inventory/internal/StockRepository.java) |
 | Lost or phantom events (dual write) | Transactional outbox via Spring Modulith event registry → Kafka | [ADR 0002](docs/adr/0002-transactional-outbox.md), [OrderStatusChanged](src/main/java/dev/stockflow/orders/OrderStatusChanged.java) |
-| Client retries create duplicate orders | `Idempotency-Key` header, unique index, request hash check | [Orders](src/main/java/dev/stockflow/orders/Orders.java) |
+| Client retries create duplicate orders | `Idempotency-Key` header, unique index, request hash check | [OrderService](src/main/java/dev/stockflow/orders/internal/OrderService.java) |
 | Invalid status changes | Explicit state machine, illegal transitions → `409` | [OrderStatus](src/main/java/dev/stockflow/orders/OrderStatus.java) |
-| Deadlocks on multi-line orders | Lines reserved in SKU order, all or nothing | [Inventory](src/main/java/dev/stockflow/inventory/Inventory.java) |
+| Payment and timeout job racing on one order | Order row locked before stock is touched | [ADR 0004](docs/adr/0004-locking-order-status-changes.md) |
+| Deadlocks on multi-line orders | Lines reserved in SKU order, all or nothing | [InventoryService](src/main/java/dev/stockflow/inventory/internal/InventoryService.java) |
 
 ### Order state machine
 
@@ -95,11 +96,17 @@ curl -s -X POST localhost:8080/api/orders/{id}/ship
 
 | Endpoint | Result |
 | --- | --- |
-| `POST /api/orders` | `201` reserved · `200` idempotent replay · `409` not enough stock · `422` key reused with a different body · `404` unknown SKU |
+| `POST /api/orders` | `201` reserved · `200` idempotent replay · `409` not enough stock · `422` unknown SKU or key reused with a different body · `400` invalid request |
 | `GET /api/orders/{id}` | order |
 | `POST /api/orders/{id}/pay`, `/ship`, `/cancel` | `200`, or `409` if the transition is not allowed |
 | `GET /api/inventory`, `GET /api/inventory/{sku}` | stock levels |
+| `GET /api/inventory/low-stock` | products at or below their reorder point |
+| `GET /api/inventory/{sku}/movements?after=&limit=` | stock journal (paged): every receipt, reservation, release and shipment |
 | `POST /api/inventory`, `POST /api/inventory/{sku}/restock` | add product / add stock |
+| `PUT /api/inventory/{sku}/reorder-point` | change when a product counts as low stock |
+
+Reserved orders must be paid within 15 minutes (`stockflow.orders.payment-timeout`). A background
+job cancels overdue orders and returns their stock.
 | `GET /actuator/modulith` | module structure at runtime |
 
 ## Tests
@@ -108,18 +115,26 @@ curl -s -X POST localhost:8080/api/orders/{id}/ship
 ./mvnw verify   # unit tests + module checks + integration tests (needs Docker)
 ```
 
+Coverage report: `target/site/jacoco/index.html`. The build fails below 80% line coverage.
+
 | Test | What it proves |
 | --- | --- |
 | `ConcurrentOrdersIT` | 50 parallel orders for 10 units → exactly 10 succeed, stock ends at 0 (repeated 3×) |
+| `MultiLineOrdersIT`, `ReservationDeadlockIT` | multi-line orders are all or nothing under contention and never deadlock |
 | `IdempotencyIT` | retries and 10 concurrent requests with one key create one order and reserve stock once |
 | `OrderLifecycleIT` | reserve → pay → ship / cancel moves stock correctly, multi-line orders are all or nothing |
-| `OutboxToKafkaIT` | a status change goes HTTP → outbox table → Kafka topic |
+| `OutboxToKafkaIT` | every status change reaches Kafka keyed by order id, in order; delivered outbox entries are cleared |
+| `ApiErrorsIT` | every client error is a `problem+json` response with the right status and no SQL in it |
 | `ModularityTests` | no module touches another module's internals; writes C4/PlantUML diagrams to `target/spring-modulith-docs` |
-| `OrderStatusTest` | every allowed and forbidden state transition |
+| `PaymentTimeoutIT` | unpaid orders are cancelled after the deadline; a payment racing the job, or two job instances, never release stock twice |
+| `StockJournalIT` | every stock change is journaled with its order; a rejected order leaves no trace |
+| `ReorderPointIT` | products show up as low stock exactly when they reach the reorder point |
+| `OrderTest`, `OrderLineTest`, `OrderStatusTest` | the aggregate, its value objects, and all 36 state transitions against the spec |
 
 ## Roadmap
 
 - [x] **Core:** modules, order state machine, idempotency, oversell protection, outbox → Kafka, CI
+- [x] **Warehouse basics:** payment timeout, stock journal, reorder points, Swagger UI, coverage gate
 - [ ] **Observability:** Micrometer metrics, tracing, k6 load test with p95 numbers
 - [ ] **AI:** natural-language questions about the data (read-only SQL with guardrails), reorder
   forecast, PL/EN product descriptions. Spring AI, local and free via Ollama
@@ -133,3 +148,6 @@ Full product description (RU): [docs/PROJECT.md](docs/PROJECT.md)
 - [0001 Modular monolith](docs/adr/0001-modular-monolith.md)
 - [0002 Transactional outbox](docs/adr/0002-transactional-outbox.md)
 - [0003 Oversell protection](docs/adr/0003-oversell-protection.md)
+- [0004 Locking order status changes](docs/adr/0004-locking-order-status-changes.md)
+
+Code conventions: [docs/CONVENTIONS.md](docs/CONVENTIONS.md)

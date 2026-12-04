@@ -2,9 +2,12 @@ spring:
   application:
     name: stockflow
   datasource:
-    url: jdbc:postgresql://localhost:5432/stockflow
-    username: stockflow
-    password: stockflow
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/stockflow}
+    username: ${DB_USERNAME:stockflow}
+    password: ${DB_PASSWORD:stockflow}
+    hikari:
+      # Never wait forever for a row lock (order or stock); the API answers 503 and the client retries.
+      connection-init-sql: SET lock_timeout = '5s'
   jpa:
     open-in-view: false
     hibernate:
@@ -12,8 +15,9 @@ spring:
   flyway:
     locations: classpath:db/migration
   kafka:
-    bootstrap-servers: localhost:9092
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     producer:
+      # Already the Kafka defaults; stated explicitly because the outbox relies on them.
       acks: all
       properties:
         enable.idempotence: true
@@ -23,6 +27,8 @@ spring:
         enabled: true
       # Re-send outbox entries that were stored but not yet delivered when the app stopped.
       republish-outstanding-events-on-restart: true
+      # Delivered entries are removed, so the outbox table stays small.
+      completion-mode: delete
 
 management:
   endpoints:
@@ -34,3 +40,9 @@ springdoc:
   swagger-ui:
     operations-sorter: method
     tags-sorter: alpha
+
+stockflow:
+  orders:
+    payment-timeout: 15m
+    expiry-check-interval: 30s
+    expiry-batch-size: 100

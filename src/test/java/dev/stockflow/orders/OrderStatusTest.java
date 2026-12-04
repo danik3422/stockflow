@@ -1,32 +1,48 @@
 package dev.stockflow.orders;
 
+import static dev.stockflow.orders.OrderStatus.CANCELLED;
+import static dev.stockflow.orders.OrderStatus.NEW;
+import static dev.stockflow.orders.OrderStatus.PAID;
+import static dev.stockflow.orders.OrderStatus.REJECTED;
+import static dev.stockflow.orders.OrderStatus.RESERVED;
+import static dev.stockflow.orders.OrderStatus.SHIPPED;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Arrays;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
+
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class OrderStatusTest {
 
-	@ParameterizedTest(name = "{0} -> {1} allowed={2}")
-	@CsvSource({
-			"NEW,RESERVED,true", "NEW,REJECTED,true", "NEW,PAID,false",
-			"RESERVED,PAID,true", "RESERVED,CANCELLED,true", "RESERVED,SHIPPED,false",
-			"PAID,SHIPPED,true", "PAID,CANCELLED,true", "PAID,RESERVED,false",
-			"SHIPPED,CANCELLED,false", "REJECTED,RESERVED,false", "CANCELLED,PAID,false" })
-	void transitions(OrderStatus from, OrderStatus to, boolean allowed) {
-		assertThat(from.canTransitionTo(to)).isEqualTo(allowed);
+	/** The state machine as drawn in the OrderStatus Javadoc. Any new edge must be added here too. */
+	private static final Map<OrderStatus, Set<OrderStatus>> SPECIFICATION = Map.of(
+			NEW, Set.of(RESERVED, REJECTED),
+			RESERVED, Set.of(PAID, CANCELLED),
+			PAID, Set.of(SHIPPED, CANCELLED),
+			REJECTED, Set.of(),
+			SHIPPED, Set.of(),
+			CANCELLED, Set.of());
+
+	static Stream<Arguments> allPairs() {
+		return Arrays.stream(OrderStatus.values())
+			.flatMap(from -> Arrays.stream(OrderStatus.values()).map(to -> Arguments.of(from, to)));
 	}
 
-	@ParameterizedTest
-	@CsvSource({ "REJECTED", "SHIPPED", "CANCELLED" })
-	void terminalStatesHaveNoExits(OrderStatus terminal) {
-		assertThat(terminal.next()).isEmpty();
+	@ParameterizedTest(name = "{0} -> {1}")
+	@MethodSource("allPairs")
+	void everyTransitionMatchesSpecification(OrderStatus from, OrderStatus to) {
+		assertThat(from.canTransitionTo(to)).isEqualTo(SPECIFICATION.get(from).contains(to));
 	}
 
 	@ParameterizedTest
 	@CsvSource({ "NEW,false", "RESERVED,true", "PAID,true", "SHIPPED,false", "CANCELLED,false", "REJECTED,false" })
-	void onlyReservedAndPaidHoldStock(OrderStatus status, boolean holds) {
-		assertThat(status.holdsStock()).isEqualTo(holds);
+	void onlyReservedAndPaidOrdersHoldStock(OrderStatus status, boolean holdsStock) {
+		assertThat(status.holdsStock()).isEqualTo(holdsStock);
 	}
-
 }

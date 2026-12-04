@@ -7,11 +7,15 @@ import dev.stockflow.inventory.StockLevel;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-/** Plain SQL on purpose: the oversell guarantee lives in these statements, so they stay visible. */
+/**
+ * Plain SQL on purpose: the oversell guarantee lives in these statements, so they stay visible.
+ * Every UPDATE returns the number of rows it changed: 0 means the SKU is unknown or the condition
+ * in its WHERE clause did not hold.
+ */
 @Repository
-public class StockRepository {
+class StockRepository {
 
-	private static final String SELECT = "SELECT sku, name, available, reserved FROM stock_item";
+	private static final String SELECT = "SELECT sku, name, available, reserved, reorder_point FROM stock_item";
 
 	private final JdbcClient jdbc;
 
@@ -19,34 +23,58 @@ public class StockRepository {
 		this.jdbc = jdbc;
 	}
 
-	public void insert(String sku, String name, int available) {
-		jdbc.sql("INSERT INTO stock_item (sku, name, available, reserved) VALUES (:sku, :name, :available, 0)")
+	void insert(String sku, String name, int available, int reorderPoint) {
+		jdbc.sql("""
+				INSERT INTO stock_item (sku, name, available, reserved, reorder_point)
+				VALUES (:sku, :name, :available, 0, :reorderPoint)
+				""")
 			.param("sku", sku)
 			.param("name", name)
 			.param("available", available)
+			.param("reorderPoint", reorderPoint)
 			.update();
 	}
 
-	public Optional<StockLevel> find(String sku) {
+	boolean exists(String sku) {
+		return jdbc.sql("SELECT EXISTS (SELECT 1 FROM stock_item WHERE sku = :sku)")
+			.param("sku", sku)
+			.query(Boolean.class)
+			.single();
+	}
+
+	Optional<StockLevel> find(String sku) {
 		return jdbc.sql(SELECT + " WHERE sku = :sku").param("sku", sku).query(StockLevel.class).optional();
 	}
 
-	public List<StockLevel> findAll() {
+	List<StockLevel> findAll() {
 		return jdbc.sql(SELECT + " ORDER BY sku").query(StockLevel.class).list();
 	}
 
-	public int addAvailable(String sku, int quantity) {
-		return jdbc.sql("UPDATE stock_item SET available = available + :q, version = version + 1 WHERE sku = :sku")
+	List<StockLevel> findAtOrBelowReorderPoint() {
+		return jdbc.sql(SELECT + " WHERE reorder_point > 0 AND available <= reorder_point ORDER BY available, sku")
+			.query(StockLevel.class)
+			.list();
+	}
+
+	int addAvailable(String sku, int quantity) {
+		return jdbc.sql("UPDATE stock_item SET available = available + :q WHERE sku = :sku")
 			.param("q", quantity)
 			.param("sku", sku)
 			.update();
 	}
 
-	/** Atomic check-and-decrement. Returns 0 when stock is insufficient (or the SKU is unknown). */
-	public int reserve(String sku, int quantity) {
+	int setReorderPoint(String sku, int reorderPoint) {
+		return jdbc.sql("UPDATE stock_item SET reorder_point = :rp WHERE sku = :sku")
+			.param("rp", reorderPoint)
+			.param("sku", sku)
+			.update();
+	}
+
+	/** The atomic check-and-reserve. Returns 0 when there is not enough available stock. */
+	int reserve(String sku, int quantity) {
 		return jdbc.sql("""
 				UPDATE stock_item
-				   SET available = available - :q, reserved = reserved + :q, version = version + 1
+				   SET available = available - :q, reserved = reserved + :q
 				 WHERE sku = :sku AND available >= :q
 				""")
 			.param("q", quantity)
@@ -54,19 +82,19 @@ public class StockRepository {
 			.update();
 	}
 
-	public void unreserve(String sku, int quantity) {
-		jdbc.sql("""
+	int unreserve(String sku, int quantity) {
+		return jdbc.sql("""
 				UPDATE stock_item
-				   SET available = available + :q, reserved = reserved - :q, version = version + 1
-				 WHERE sku = :sku
+				   SET available = available + :q, reserved = reserved - :q
+				 WHERE sku = :sku AND reserved >= :q
 				""")
 			.param("q", quantity)
 			.param("sku", sku)
 			.update();
 	}
 
-	public void ship(String sku, int quantity) {
-		jdbc.sql("UPDATE stock_item SET reserved = reserved - :q, version = version + 1 WHERE sku = :sku")
+	int ship(String sku, int quantity) {
+		return jdbc.sql("UPDATE stock_item SET reserved = reserved - :q WHERE sku = :sku AND reserved >= :q")
 			.param("q", quantity)
 			.param("sku", sku)
 			.update();

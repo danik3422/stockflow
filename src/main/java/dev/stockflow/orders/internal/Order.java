@@ -6,9 +6,12 @@ import java.util.List;
 import java.util.UUID;
 
 import dev.stockflow.orders.IllegalOrderTransitionException;
+import dev.stockflow.orders.InvalidOrderException;
 import dev.stockflow.orders.OrderLineView;
 import dev.stockflow.orders.OrderStatus;
+import dev.stockflow.orders.OrderStatusChanged;
 import dev.stockflow.orders.OrderView;
+import dev.stockflow.orders.StatusReason;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
@@ -20,9 +23,16 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 
+/**
+ * Order aggregate. Status only changes through the transition methods, which enforce the
+ * {@link OrderStatus} state machine and return the event describing the change.
+ * <p>
+ * The idempotency key and request fingerprint live here, not in a separate table, so that the
+ * unique index on the key and the order itself are written in the same INSERT.
+ */
 @Entity
 @Table(name = "orders")
-public class Order {
+class Order {
 
 	@Id
 	private UUID id;
@@ -37,8 +47,13 @@ public class Order {
 	@Column(nullable = false)
 	private OrderStatus status;
 
-	@Column(name = "rejection_reason")
-	private String rejectionReason;
+	@Enumerated(EnumType.STRING)
+	@Column(name = "status_reason")
+	private StatusReason statusReason;
+
+	/** Set only while RESERVED (enforced by a CHECK constraint). */
+	@Column(name = "payment_due_at")
+	private Instant paymentDueAt;
 
 	@ElementCollection
 	@CollectionTable(name = "order_line", joinColumns = @JoinColumn(name = "order_id"))
@@ -56,55 +71,77 @@ public class Order {
 	protected Order() {
 	}
 
-	public static Order create(String idempotencyKey, String requestHash, List<OrderLine> lines) {
+	static Order create(String idempotencyKey, String requestHash, List<OrderLine> lines, Instant now) {
+		if (lines.isEmpty()) {
+			throw new InvalidOrderException("Order must have at least one line");
+		}
 		var order = new Order();
 		order.id = UUID.randomUUID();
 		order.idempotencyKey = idempotencyKey;
 		order.requestHash = requestHash;
 		order.status = OrderStatus.NEW;
 		order.lines.addAll(lines);
-		order.createdAt = Instant.now();
-		order.updatedAt = order.createdAt;
+		order.createdAt = now;
+		order.updatedAt = now;
 		return order;
 	}
 
-	/** Moves the order to {@code target} or throws if the state machine forbids it. */
-	public OrderStatus transitionTo(OrderStatus target) {
+	OrderStatusChanged reserve(Instant paymentDueAt, Instant now) {
+		var event = moveTo(OrderStatus.RESERVED, null, now);
+		this.paymentDueAt = paymentDueAt;
+		return event;
+	}
+
+	OrderStatusChanged reject(StatusReason reason, Instant now) {
+		return moveTo(OrderStatus.REJECTED, reason, now);
+	}
+
+	OrderStatusChanged pay(Instant now) {
+		return moveTo(OrderStatus.PAID, null, now);
+	}
+
+	OrderStatusChanged ship(Instant now) {
+		return moveTo(OrderStatus.SHIPPED, null, now);
+	}
+
+	OrderStatusChanged cancel(StatusReason reason, Instant now) {
+		return moveTo(OrderStatus.CANCELLED, reason, now);
+	}
+
+	/** Applies a transition and clears the payment deadline; {@link #reserve} sets it again afterwards. */
+	private OrderStatusChanged moveTo(OrderStatus target, StatusReason reason, Instant now) {
 		if (!status.canTransitionTo(target)) {
 			throw new IllegalOrderTransitionException(id, status, target);
 		}
 		var previous = status;
 		status = target;
-		updatedAt = Instant.now();
-		return previous;
+		statusReason = reason;
+		paymentDueAt = null;
+		updatedAt = now;
+		return new OrderStatusChanged(id, previous, target, reason, lineViews(), now);
 	}
 
-	public OrderStatus reject(String reason) {
-		rejectionReason = reason;
-		return transitionTo(OrderStatus.REJECTED);
-	}
-
-	public UUID id() {
+	UUID id() {
 		return id;
 	}
 
-	public String requestHash() {
+	String requestHash() {
 		return requestHash;
 	}
 
-	public OrderStatus status() {
+	OrderStatus status() {
 		return status;
 	}
 
-	public List<OrderLine> lines() {
+	List<OrderLine> lines() {
 		return List.copyOf(lines);
 	}
 
-	public List<OrderLineView> lineViews() {
-		return lines.stream().map(l -> new OrderLineView(l.sku(), l.quantity())).toList();
+	OrderView toView() {
+		return new OrderView(id, status, statusReason, paymentDueAt, lineViews(), createdAt, updatedAt);
 	}
 
-	public OrderView toView() {
-		return new OrderView(id, status, rejectionReason, lineViews(), createdAt, updatedAt);
+	private List<OrderLineView> lineViews() {
+		return lines.stream().map(OrderLine::toView).toList();
 	}
 }

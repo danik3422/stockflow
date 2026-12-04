@@ -16,7 +16,7 @@ class ModularityTests {
 
 	/** Writes C4 / PlantUML component diagrams to target/spring-modulith-docs. */
 	@Test
-	void writeDocumentation() {
+	void generatesModuleDocumentation() {
 		new Documenter(modules).writeDocumentation();
 	}
 }
