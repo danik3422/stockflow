@@ -1,10 +1,12 @@
 package dev.stockflow.orders.internal;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import dev.stockflow.inventory.Inventory;
 import dev.stockflow.inventory.ReservationLine;
@@ -32,6 +34,8 @@ import org.springframework.util.Assert;
 class OrderService implements Orders {
 
 	private static final Logger log = LoggerFactory.getLogger(OrderService.class);
+
+	private static final Pattern SKU = Pattern.compile(Inventory.SKU_PATTERN);
 
 	private final OrderRepository orders;
 	private final Inventory inventory;
@@ -132,25 +136,30 @@ class OrderService implements Orders {
 	}
 
 	/**
-	 * Cancels every reserved order whose payment deadline has passed, one transaction per order,
-	 * in batches until none are left. An order paid or cancelled in the meantime is skipped: the row
-	 * lock makes the job see the new status and the transition is refused.
+	 * Cancels every reserved order whose payment deadline has passed, one transaction per order, in
+	 * one pass over them by (deadline, id). An order paid or cancelled in the meantime is skipped: the
+	 * row lock makes the job see the new status and the transition is refused. An order that fails
+	 * is logged and passed over, so it cannot hold up the orders behind it; the next run tries it again.
 	 *
 	 * @return number of orders cancelled
 	 */
 	int cancelOverdueOrders() {
+		var now = clock.instant();
+		var afterDue = Instant.EPOCH; // before any deadline; also within PostgreSQL's timestamp range
+		var afterId = new UUID(0, 0);
 		int total = 0;
 		while (true) {
-			var batch = orders.findOverdueReservations(clock.instant(), Limit.of(properties.expiryBatchSize()));
-			int cancelled = cancelEachOverdue(batch);
-			total += cancelled;
-			if (batch.size() < properties.expiryBatchSize() || cancelled == 0) {
+			var batch = orders.findOverdueReservations(now, afterDue, afterId, Limit.of(properties.expiryBatchSize()));
+			total += cancelEachOverdue(batch.stream().map(OrderRepository.Overdue::id).toList());
+			if (batch.size() < properties.expiryBatchSize()) {
 				return total;
 			}
+			var last = batch.getLast();
+			afterDue = last.paymentDueAt();
+			afterId = last.id();
 		}
 	}
 
-	/** One failing order must not block the others, so failures are logged and skipped. */
 	private int cancelEachOverdue(List<UUID> ids) {
 		int cancelled = 0;
 		for (var id : ids) {
@@ -214,6 +223,11 @@ class OrderService implements Orders {
 
 	/** One line per SKU, sorted by SKU, so equal requests always produce the same fingerprint. */
 	private static List<OrderLine> normalize(Map<String, Integer> quantitiesBySku) {
+		quantitiesBySku.keySet().forEach(sku -> {
+			if (sku == null || !SKU.matcher(sku).matches()) {
+				throw new InvalidOrderException("Invalid SKU: use letters, digits, '.', '-' and '_'");
+			}
+		});
 		return new TreeMap<>(quantitiesBySku).entrySet()
 			.stream()
 			.map(entry -> new OrderLine(entry.getKey(), entry.getValue()))

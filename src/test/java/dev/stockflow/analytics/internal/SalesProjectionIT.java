@@ -7,6 +7,9 @@ import static org.awaitility.Awaitility.await;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -71,7 +74,7 @@ class SalesProjectionIT extends IntegrationTest {
 	void redeliveredEventIsCountedOnce() {
 		var sku = uniqueSku();
 		var orderId = UUID.randomUUID();
-		var occurredAt = Instant.parse("2026-03-10T12:00:00Z");
+		var occurredAt = utc(daysAgo(30), "12:00");
 		var reserved = event(orderId, "RESERVED", sku, 4, occurredAt);
 
 		send(orderId, reserved);
@@ -79,7 +82,7 @@ class SalesProjectionIT extends IntegrationTest {
 		// Same key, same partition: once this one is counted, both copies above have been handled.
 		send(orderId, event(orderId, "SHIPPED", sku, 4, occurredAt));
 
-		var day = LocalDate.of(2026, 3, 10);
+		var day = daysAgo(30);
 		awaitSales(sku, day, new DailySales(sku, day, 4, 0, 0, 4));
 	}
 
@@ -99,11 +102,11 @@ class SalesProjectionIT extends IntegrationTest {
 		var sku = uniqueSku();
 		var orderId = UUID.randomUUID();
 
-		send(orderId, event(orderId, "RESERVED", sku, 3, Instant.parse("2026-04-01T10:00:00Z")));
-		send(orderId, event(orderId, "CANCELLED", sku, 3, Instant.parse("2026-04-02T10:00:00Z")));
+		send(orderId, event(orderId, "RESERVED", sku, 3, utc(daysAgo(20), "10:00")));
+		send(orderId, event(orderId, "CANCELLED", sku, 3, utc(daysAgo(19), "10:00")));
 
-		var ordered = LocalDate.of(2026, 4, 1);
-		var cancelled = LocalDate.of(2026, 4, 2);
+		var ordered = daysAgo(20);
+		var cancelled = daysAgo(19);
 		awaitSales(sku, cancelled, new DailySales(sku, cancelled, 0, 0, 3, 0));
 		assertThat(sales.daily(sku, ordered, ordered)).containsExactly(new DailySales(sku, ordered, 3, 0, 0, 0));
 	}
@@ -112,28 +115,52 @@ class SalesProjectionIT extends IntegrationTest {
 	void malformedEventGoesToDeadLetterTopicAndDoesNotBlockTheNextOne() {
 		var sku = uniqueSku();
 		var orderId = UUID.randomUUID();
-		var occurredAt = Instant.parse("2026-03-11T12:00:00Z");
+		var occurredAt = utc(daysAgo(29), "12:00");
 
 		send(orderId, "{ this is not json");
 		send(orderId, event(orderId, "RESERVED", sku, 2, occurredAt));
 
-		var day = LocalDate.of(2026, 3, 11);
+		var day = daysAgo(29);
 		awaitSales(sku, day, new DailySales(sku, day, 2, 0, 0, 0));
 		awaitDeadLetter(orderId);
+	}
+
+	/** A forged event dated in the future or long ago is parked, not booked. */
+	@Test
+	void eventsAtImplausibleTimesGoToTheDeadLetterTopic() {
+		var sku = uniqueSku();
+		var future = UUID.randomUUID();
+		var ancient = UUID.randomUUID();
+
+		send(future, event(future, "RESERVED", sku, 1, Instant.now().plus(Duration.ofDays(2))));
+		send(ancient, event(ancient, "RESERVED", sku, 1, utc(daysAgo(800), "12:00")));
+
+		awaitDeadLetter(future);
+		awaitDeadLetter(ancient);
+		assertThat(sales.daily(sku, daysAgo(900), daysAgo(-5))).isEmpty();
 	}
 
 	@Test
 	void eventsAreBookedOnTheLocalDayOfTheShop() {
 		var sku = uniqueSku();
 		var orderId = UUID.randomUUID();
-		// 23:30 UTC on 11 March is already 12 March in Warsaw.
-		send(orderId, event(orderId, "RESERVED", sku, 1, Instant.parse("2026-03-11T23:30:00Z")));
+		// 23:30 UTC is already the next day in Warsaw (UTC+1 or +2).
+		send(orderId, event(orderId, "RESERVED", sku, 1, utc(daysAgo(28), "23:30")));
 
-		var day = LocalDate.of(2026, 3, 12);
+		var day = daysAgo(27);
 		awaitSales(sku, day, new DailySales(sku, day, 1, 0, 0, 0));
 	}
 
-	private void awaitSales(String sku, LocalDate day, DailySales expected) {
+	/** Dates relative to today: events older than a year are refused as implausible. */
+	private static LocalDate daysAgo(int days) {
+		return LocalDate.now(ZoneOffset.UTC).minusDays(days);
+	}
+
+	private static Instant utc(LocalDate day, String time) {
+		return LocalDateTime.of(day, LocalTime.parse(time)).toInstant(ZoneOffset.UTC);
+	}
+
+		private void awaitSales(String sku, LocalDate day, DailySales expected) {
 		await().atMost(30, SECONDS).untilAsserted(() -> assertThat(sales.daily(sku, day, day)).containsExactly(expected));
 	}
 

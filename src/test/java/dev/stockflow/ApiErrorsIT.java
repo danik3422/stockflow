@@ -8,6 +8,7 @@ import java.util.UUID;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
+import dev.stockflow.inventory.Inventory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -33,6 +34,9 @@ class ApiErrorsIT extends IntegrationTest {
 				Arguments.of("quantity over limit", List.of(line("A", 10_001)), HttpStatus.BAD_REQUEST),
 				Arguments.of("blank sku", List.of(line(" ", 1)), HttpStatus.BAD_REQUEST),
 				Arguments.of("sku longer than 64", List.of(line("X".repeat(65), 1)), HttpStatus.BAD_REQUEST),
+				// "A:1;B" x2 and "A" x1 + "B" x2 used to share a request fingerprint
+				Arguments.of("sku with separators", List.of(line("A:1;B", 2)), HttpStatus.BAD_REQUEST),
+				Arguments.of("sku with markup", List.of(line("<b>", 1)), HttpStatus.BAD_REQUEST),
 				Arguments.of("51 lines", tooManyLines, HttpStatus.BAD_REQUEST),
 				Arguments.of("unknown sku", List.of(line("NOPE-" + uniqueKey(), 1)), HttpStatus.UNPROCESSABLE_CONTENT));
 	}
@@ -48,6 +52,21 @@ class ApiErrorsIT extends IntegrationTest {
 			.toEntity(JSON_OBJECT);
 
 		assertProblem(response, expected);
+	}
+
+	/** From the security audit: stock near the int limit made releasing a reservation overflow. */
+	@Test
+	void restockBeyondTheStockLimitIsRefused() {
+		var sku = givenProduct(Inventory.MAX_STOCK_PER_SKU - 10);
+
+		var response = asStaff.post()
+			.uri("/api/inventory/{sku}/restock", sku)
+			.body(Map.of("quantity", 11))
+			.retrieve()
+			.toEntity(JSON_OBJECT);
+
+		assertProblem(response, HttpStatus.UNPROCESSABLE_CONTENT);
+		assertThat(inventory.level(sku).orElseThrow().available()).isEqualTo(Inventory.MAX_STOCK_PER_SKU - 10);
 	}
 
 	@Test

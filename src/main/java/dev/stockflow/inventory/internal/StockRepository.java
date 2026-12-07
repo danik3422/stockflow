@@ -3,6 +3,7 @@ package dev.stockflow.inventory.internal;
 import java.util.List;
 import java.util.Optional;
 
+import dev.stockflow.inventory.Inventory;
 import dev.stockflow.inventory.StockLevel;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -56,9 +57,14 @@ class StockRepository {
 			.list();
 	}
 
+	/** Returns 0 if the SKU is unknown or the delivery would exceed {@link Inventory#MAX_STOCK_PER_SKU}. */
 	int addAvailable(String sku, int quantity) {
-		return jdbc.sql("UPDATE stock_item SET available = available + :q WHERE sku = :sku")
+		return jdbc.sql("""
+				UPDATE stock_item SET available = available + :q
+				 WHERE sku = :sku AND available::bigint + reserved + :q <= :max
+				""")
 			.param("q", quantity)
+			.param("max", Inventory.MAX_STOCK_PER_SKU)
 			.param("sku", sku)
 			.update();
 	}

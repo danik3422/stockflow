@@ -63,7 +63,9 @@ class AnalyticsKafkaConfiguration {
 	private static DefaultErrorHandler errorHandler(KafkaOperations<?, ?> kafka, AnalyticsProperties properties) {
 		// Partition -1: let Kafka pick, so the dead-letter topic may have fewer partitions than the source.
 		var deadLetters = new DeadLetterPublishingRecoverer(kafka, (record, exception) -> {
-			log.error("Order event {} (offset {}) could not be processed, moving it to {}", record.key(),
+			// The key comes from whoever wrote to the topic: no control characters in the log.
+			var key = String.valueOf(record.key()).replaceAll("\\p{Cntrl}", "?");
+			log.error("Order event {} (offset {}) could not be processed, moving it to {}", key,
 					record.offset(), properties.deadLetterTopic(), exception);
 			return new TopicPartition(properties.deadLetterTopic(), -1);
 		});

@@ -17,10 +17,27 @@ import java.util.UUID;
  */
 public interface Inventory {
 
+	/**
+	 * Most units (available plus reserved) one product may hold. Far above any real warehouse, and
+	 * far enough below the int range that moving stock between available and reserved can never
+	 * overflow. Enforced by a CHECK constraint (V12).
+	 */
+	int MAX_STOCK_PER_SKU = 1_000_000_000;
+
+	/**
+	 * Letters, digits, dot, dash and underscore, starting with a letter or digit. SKUs end up in
+	 * request fingerprints, URLs, Kafka events and prompts; none of them needs anything else.
+	 */
+	String SKU_PATTERN = "[A-Za-z0-9][A-Za-z0-9._-]*";
+
 	/** @throws SkuAlreadyExistsException if the SKU is already registered */
 	StockLevel registerProduct(String sku, String name, int initialQuantity, int reorderPoint);
 
-	/** Adds a supplier delivery to available stock. */
+	/**
+	 * Adds a supplier delivery to available stock.
+	 *
+	 * @throws StockLimitExceededException if the product would hold more than {@link #MAX_STOCK_PER_SKU}
+	 */
 	StockLevel restock(String sku, int quantity);
 
 	StockLevel changeReorderPoint(String sku, int reorderPoint);

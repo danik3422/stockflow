@@ -9,6 +9,9 @@ import java.util.List;
 /**
  * SHA-256 of an order request. Stored with the idempotency key so a retry can be told apart from a
  * different request that reuses the same key.
+ * <p>
+ * Unambiguous because a SKU cannot contain {@code :} or {@code ;} ({@link dev.stockflow.inventory.Inventory#SKU_PATTERN},
+ * checked by {@link OrderService} before this runs).
  */
 final class RequestFingerprint {
 

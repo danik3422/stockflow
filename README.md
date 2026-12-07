@@ -174,12 +174,12 @@ Coverage report: `target/site/jacoco/index.html`. The build fails below 80% line
 | `AccessControlIT` | the audit's attacks over real HTTP: paying, shipping or cancelling as the wrong role, reading or cancelling another customer's order, forged and unsigned tokens, idempotency keys shared between customers |
 | `ApiErrorsIT` | every client error is a `problem+json` response with the right status and no SQL in it |
 | `ModularityTests` | no module touches another module's internals; writes C4/PlantUML diagrams to `target/spring-modulith-docs` |
-| `PaymentTimeoutIT` | unpaid orders are cancelled after the deadline; a payment racing the job, or two job instances, never release stock twice |
+| `PaymentTimeoutIT` | unpaid orders are cancelled after the deadline; a payment racing the job, or two job instances, never release stock twice; a full batch of orders that cannot be cancelled does not hide the ones behind it |
 | `StockJournalIT` | every stock change is journaled with its order; a rejected order leaves no trace |
 | `ReorderPointIT` | products show up as low stock exactly when they reach the reorder point |
-| `SalesProjectionIT` | orders reach daily sales through Kafka; a redelivered event counts once; a malformed one goes to the dead-letter topic without blocking the next; days follow the shop's time zone |
+| `SalesProjectionIT` | orders reach daily sales through Kafka; a redelivered event counts once; a malformed one, or one dated in the future or long ago, goes to the dead-letter topic without blocking the next; days follow the shop's time zone |
 | `SalesHistoryGeneratorIT`, `DemandModelTest` | demo history is reproducible, realistic (weekly pattern, trend) and never overwrites real sales |
-| `OrderEventContractTest` | analytics reads exactly the JSON the orders module publishes |
+| `OrderEventContractTest` | analytics reads exactly the JSON the orders module publishes, and refuses huge quantities or odd SKUs |
 | `SqlGuardTest` | 83 cases: valid report queries pass; writes, other tables, dangerous functions and the attacks from the security review are refused |
 | `ReadOnlyQueryRunnerIT` | with the guard skipped on purpose, the database still refuses: other tables, writes, role reset, slow and huge queries |
 | `DataQuestionsIT` | the whole question flow with a scripted model: answer, repair after a rejection or timeout, give up, model down, audit log |

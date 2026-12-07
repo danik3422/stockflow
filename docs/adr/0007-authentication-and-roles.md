@@ -59,4 +59,12 @@ passwords bcrypt-encoded). None by default; the `demo` profile and the tests def
 - Not covered yet, and planned with the cloud deployment: users in a database or an identity
   provider, per-client rate limits (sign-in attempts and data questions), and a real payment
   callback with a signature instead of a PAYMENTS sign-in.
-- The audit's medium and low findings that do not depend on sign-in are tracked separately.
+- Fixed together with this, from the same audit: a stock limit per product (V12) so releasing a
+  reservation cannot overflow; the payment timeout job walks overdue orders by position, so orders
+  it cannot cancel no longer block the rest; order events from Kafka are checked for plausible
+  quantities, SKUs and times; SKUs are limited to letters, digits, `.`, `-` and `_` (which also makes
+  the request fingerprint unambiguous); CI runs with a read-only token and actions pinned by commit.
+- Still open from the audit: Kafka without authentication (the broker is reachable from this
+  machine only; SASL/ACLs come with the cloud setup), default passwords in `application.yml`,
+  request body size limits, paging for the product list, and checking the numbers in AI summaries
+  against the result (planned with the forecast).

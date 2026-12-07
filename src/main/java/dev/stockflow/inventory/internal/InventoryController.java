@@ -11,6 +11,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
@@ -36,7 +37,7 @@ class InventoryController {
 		this.inventory = inventory;
 	}
 
-	record NewProduct(@NotBlank @Size(max = 64) String sku, @NotBlank @Size(max = 255) String name,
+	record NewProduct(@NotBlank @Size(max = 64) @Pattern(regexp = Inventory.SKU_PATTERN) String sku, @NotBlank @Size(max = 255) String name,
 			@Min(0) @Max(1_000_000) int quantity, @Min(0) @Max(1_000_000) int reorderPoint) {
 	}
 

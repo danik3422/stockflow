@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -90,6 +91,31 @@ class PaymentTimeoutIT extends IntegrationTest {
 		assertThat(orders.get(healthy.id()).status()).isEqualTo(OrderStatus.CANCELLED);
 		jdbc.sql("UPDATE stock_item SET reserved = 1 WHERE sku = :sku").param("sku", brokenSku).update();
 		orderService.cancelOverdueOrders();
+	}
+
+	/**
+	 * From the security audit: a whole batch of orders that cannot be cancelled, at the head of the
+	 * queue, used to end the run before it reached anything behind them. Every run then stopped at
+	 * the same place, and no order behind them ever expired.
+	 */
+	@Test
+	void aFullBatchOfFailingOrdersDoesNotHideTheOrdersBehindIt() {
+		var brokenSku = givenProduct(200);
+		var broken = IntStream.range(0, 101)
+			.mapToObj(i -> orders.place("alice", uniqueKey(), Map.of(brokenSku, 1)).order())
+			.toList();
+		clock.advance(Duration.ofSeconds(1));
+		var healthy = placeReservedOrder(givenProduct(5), 1);
+		jdbc.sql("UPDATE stock_item SET reserved = 0 WHERE sku = :sku").param("sku", brokenSku).update();
+
+		clock.advance(PAST_DEADLINE);
+		orderService.cancelOverdueOrders();
+
+		assertThat(orders.get(healthy.id()).status()).isEqualTo(OrderStatus.CANCELLED);
+		assertThat(orders.get(broken.getFirst().id()).status()).isEqualTo(OrderStatus.RESERVED);
+		jdbc.sql("UPDATE stock_item SET reserved = 101 WHERE sku = :sku").param("sku", brokenSku).update();
+		orderService.cancelOverdueOrders();
+		assertThat(orders.get(broken.getLast().id()).status()).isEqualTo(OrderStatus.CANCELLED);
 	}
 
 	/**

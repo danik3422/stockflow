@@ -3,6 +3,7 @@ package dev.stockflow;
 import dev.stockflow.ai.AssistantUnavailableException;
 import dev.stockflow.ai.QuestionNotAnswerableException;
 import dev.stockflow.inventory.SkuAlreadyExistsException;
+import dev.stockflow.inventory.StockLimitExceededException;
 import dev.stockflow.inventory.UnknownSkuException;
 import dev.stockflow.orders.IdempotencyKeyReuseException;
 import dev.stockflow.orders.IllegalOrderTransitionException;
@@ -70,7 +71,7 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	}
 
 	@ExceptionHandler({ IdempotencyKeyReuseException.class, InvalidOrderException.class,
-			QuestionNotAnswerableException.class })
+			QuestionNotAnswerableException.class, StockLimitExceededException.class })
 	ProblemDetail unprocessable(RuntimeException e) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, e.getMessage());
 	}

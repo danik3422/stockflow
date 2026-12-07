@@ -11,6 +11,7 @@ import dev.stockflow.inventory.MovementType;
 import dev.stockflow.inventory.ReservationLine;
 import dev.stockflow.inventory.SkuAlreadyExistsException;
 import dev.stockflow.inventory.StockLevel;
+import dev.stockflow.inventory.StockLimitExceededException;
 import dev.stockflow.inventory.StockMovement;
 import dev.stockflow.inventory.UnknownSkuException;
 import org.springframework.dao.DuplicateKeyException;
@@ -60,7 +61,10 @@ class InventoryService implements Inventory {
 	@Transactional
 	public StockLevel restock(String sku, int quantity) {
 		requirePositive(quantity, "quantity");
-		requireUpdated(stock.addAvailable(sku, quantity), sku);
+		if (stock.addAvailable(sku, quantity) == 0) {
+			requireKnown(sku);
+			throw new StockLimitExceededException(sku);
+		}
 		record(sku, MovementType.RECEIVED, quantity, null);
 		return get(sku);
 	}

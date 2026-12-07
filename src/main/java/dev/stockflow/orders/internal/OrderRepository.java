@@ -27,11 +27,20 @@ interface OrderRepository extends JpaRepository<Order, UUID> {
 	@Query("select o from Order o where o.id = :id")
 	Optional<Order> findByIdForUpdate(UUID id);
 
-	/** Reserved orders whose payment deadline has passed, oldest deadline first. */
+	/** Position of an overdue order in the expiry job's walk: by deadline, then id. */
+	record Overdue(UUID id, Instant paymentDueAt) {
+	}
+
+	/**
+	 * Reserved orders whose payment deadline has passed and that come after {@code after} in
+	 * (deadline, id) order. Walking by position instead of always taking the oldest means an order
+	 * that cannot be cancelled is passed over instead of being picked up again forever.
+	 */
 	@Query("""
-			select o.id from Order o
+			select new dev.stockflow.orders.internal.OrderRepository$Overdue(o.id, o.paymentDueAt) from Order o
 			 where o.status = dev.stockflow.orders.OrderStatus.RESERVED and o.paymentDueAt < :now
-			 order by o.paymentDueAt
+			   and (o.paymentDueAt > :afterDue or (o.paymentDueAt = :afterDue and o.id > :afterId))
+			 order by o.paymentDueAt, o.id
 			""")
-	List<UUID> findOverdueReservations(Instant now, Limit limit);
+	List<Overdue> findOverdueReservations(Instant now, Instant afterDue, UUID afterId, Limit limit);
 }

@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import dev.stockflow.inventory.Inventory;
 import dev.stockflow.orders.OrderStatus;
 import dev.stockflow.orders.OrderView;
 import dev.stockflow.orders.Orders;
@@ -14,6 +15,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
@@ -43,7 +45,8 @@ class OrderController {
 		this.orders = orders;
 	}
 
-	record LineRequest(@NotBlank @Size(max = OrderLine.MAX_SKU_LENGTH) String sku,
+	record LineRequest(
+			@NotBlank @Size(max = OrderLine.MAX_SKU_LENGTH) @Pattern(regexp = Inventory.SKU_PATTERN) String sku,
 			@Positive @Max(MAX_QUANTITY_PER_LINE) int quantity) {
 	}
 
