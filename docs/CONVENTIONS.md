@@ -42,6 +42,17 @@ Rules this codebase follows. New code should look like the code around it.
 - A message that cannot be processed goes to a dead-letter topic with an error log; it must never
   block the partition.
 
+## AI
+
+- All model calls go through `LanguageModel` (no prompt templates, bounded concurrency).
+- The model sees descriptions, not data. Describe a view or column with `COMMENT ON` in a migration:
+  that text is what the model reads.
+- A new view for questions goes into schema `ai`; the reader login can read it automatically, and
+  `ReadOnlyQueryRunnerIT.everyViewTheModelSeesIsReadable` checks it.
+- Model-written SQL is untrusted: it runs only through `SqlGuard` and `ReadOnlyQueryRunner`, never
+  on the application's connection.
+- Tests use `ScriptedChatModel`; accuracy is measured separately with `./mvnw verify -Peval`.
+
 ## Tests
 
 - Unit tests (`*Test`) are for pure logic: aggregates, value objects, the state machine.

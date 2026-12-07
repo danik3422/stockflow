@@ -1,5 +1,7 @@
 package dev.stockflow;
 
+import dev.stockflow.ai.AssistantUnavailableException;
+import dev.stockflow.ai.QuestionNotAnswerableException;
 import dev.stockflow.inventory.SkuAlreadyExistsException;
 import dev.stockflow.inventory.UnknownSkuException;
 import dev.stockflow.orders.IdempotencyKeyReuseException;
@@ -10,8 +12,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
@@ -51,6 +55,13 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 				"The resource is busy because of a concurrent request. Retry in a moment.");
 	}
 
+	@ExceptionHandler(AssistantUnavailableException.class)
+	ResponseEntity<ProblemDetail> assistantUnavailable(AssistantUnavailableException e) {
+		return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+			.header(HttpHeaders.RETRY_AFTER, "10")
+			.body(ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage()));
+	}
+
 	/** Last resort: log the real cause, tell the client nothing about it. */
 	@ExceptionHandler(Exception.class)
 	ProblemDetail unexpected(Exception e) {
@@ -58,7 +69,8 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected error");
 	}
 
-	@ExceptionHandler({ IdempotencyKeyReuseException.class, InvalidOrderException.class })
+	@ExceptionHandler({ IdempotencyKeyReuseException.class, InvalidOrderException.class,
+			QuestionNotAnswerableException.class })
 	ProblemDetail unprocessable(RuntimeException e) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, e.getMessage());
 	}

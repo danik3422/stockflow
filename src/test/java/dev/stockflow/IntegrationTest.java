@@ -23,15 +23,19 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.RestClient;
 
 /**
- * Base class: the full application on a random port against containerized PostgreSQL and Kafka.
+ * Base class: the full application on a random port against containerized PostgreSQL and Kafka,
+ * with a scripted stand-in for the language model ({@link ScriptedChatModel}).
  * <p>
  * All subclasses share one Spring context, so containers start once per run. Tests isolate their
  * data with unique SKUs and idempotency keys instead of cleaning tables. Because the clock and the
  * database are shared, test classes must not run in parallel.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-		// Tests run the expiry job themselves; the scheduler would only fire after an hour.
-		properties = "stockflow.orders.expiry-check-interval=1h")
+		properties = {
+				// Tests run the expiry job themselves; the scheduler would only fire after an hour.
+				"stockflow.orders.expiry-check-interval=1h",
+				// Short enough to test the AI query timeout without slowing the suite down.
+				"stockflow.ai.statement-timeout=1s" })
 @Import({ TestcontainersConfiguration.class, IntegrationTest.TestClockConfiguration.class })
 public abstract class IntegrationTest {
 
@@ -43,6 +47,12 @@ public abstract class IntegrationTest {
 		MutableClock testClock() {
 			return new MutableClock();
 		}
+
+		@Bean
+		@Primary
+		ScriptedChatModel scriptedChatModel() {
+			return new ScriptedChatModel();
+		}
 	}
 
 	@LocalServerPort
@@ -53,6 +63,9 @@ public abstract class IntegrationTest {
 
 	@Autowired
 	protected MutableClock clock;
+
+	@Autowired
+	protected ScriptedChatModel model;
 
 	protected RestClient http;
 
@@ -67,8 +80,9 @@ public abstract class IntegrationTest {
 	}
 
 	@AfterEach
-	void resetClock() {
+	void resetClockAndModel() {
 		clock.reset();
+		model.verifyAndReset();
 	}
 
 	// --- Test data ---

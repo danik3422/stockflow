@@ -14,6 +14,9 @@ spring:
       ddl-auto: none # Flyway owns the schema
   flyway:
     locations: classpath:db/migration
+    placeholders:
+      # Set once, when migration V9 creates the AI reader login.
+      ai_reader_password: ${stockflow.ai.reader.password}
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     producer:
@@ -24,6 +27,22 @@ spring:
     consumer:
       # A new consumer group (e.g. a rebuilt read model) starts from the oldest event, not the newest.
       auto-offset-reset: earliest
+  ai:
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+      chat:
+        # Small code model that runs on a laptop; any Ollama model can be set here.
+        model: ${OLLAMA_MODEL:qwen2.5-coder:7b}
+        # SQL should be the same for the same question.
+        temperature: 0.0
+    retry:
+      # Fail fast when Ollama is down; the API answers 503 and the client can retry.
+      max-attempts: 2
+  http:
+    clients:
+      # Used by the Ollama client too. A cold model takes a while to load, a hung one must not block forever.
+      connect-timeout: 5s
+      read-timeout: 60s
   modulith:
     events:
       externalization:
@@ -45,6 +64,8 @@ springdoc:
     tags-sorter: alpha
 
 stockflow:
+  # The shop's time zone: decides which day an order belongs to and what "today" means for questions.
+  zone: Europe/Warsaw
   orders:
     payment-timeout: 15m
     expiry-check-interval: 30s
@@ -52,7 +73,19 @@ stockflow:
   analytics:
     topic: stockflow.orders
     dead-letter-topic: stockflow.orders.analytics-dlt
-    zone: Europe/Warsaw
+    zone: ${stockflow.zone}
     retries: 3
     retry-interval: 1s
     demo-history-days: 0
+  ai:
+    schema: ai
+    reader:
+      username: stockflow_ai_reader
+      password: ${AI_DB_PASSWORD:stockflow_ai}
+      pool-size: 2
+    statement-timeout: 5s
+    max-rows: 200
+    summary-rows: 20
+    repair-attempts: 1
+    max-concurrent-requests: 2
+    zone: ${stockflow.zone}

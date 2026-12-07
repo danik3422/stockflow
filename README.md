@@ -11,7 +11,8 @@ real PostgreSQL and Kafka on every build.
 ## Tech stack
 
 Java 21 · Spring Boot 4.1 · Spring Modulith 2.1 · PostgreSQL 18 · Kafka 4.4 · Flyway ·
-Testcontainers · GitHub Actions. Planned: Spring AI + Ollama, React admin, AWS + Terraform.
+Spring AI 2.1 + Ollama · JSqlParser · Testcontainers · GitHub Actions. Planned: React admin,
+AWS + Terraform.
 
 ## Architecture
 
@@ -25,7 +26,10 @@ flowchart LR
         orders[orders module<br/>state machine, idempotency]
         inventory[inventory module<br/>atomic reservations]
         orders -->|"tryReserve()"| inventory
+        ai[ai module<br/>questions → SQL]
     end
+    ai -->|"read-only login,<br/>ai.* views only"| db
+    ai -.-> llm[Ollama]
     orders -->|same transaction| db[(PostgreSQL<br/>orders, stock_item,<br/>event_publication = outbox)]
     inventory --> db
     db -.->|after commit| kafka[[Kafka<br/>stockflow.orders]]
@@ -43,6 +47,7 @@ flowchart LR
 | Invalid status changes | Explicit state machine, illegal transitions → `409` | [OrderStatus](src/main/java/dev/stockflow/orders/OrderStatus.java) |
 | Payment and timeout job racing on one order | Order row locked before stock is touched | [ADR 0004](docs/adr/0004-locking-order-status-changes.md) |
 | Kafka redelivers events | Consumer records `(order, status)` in the same transaction as the counters; duplicates change nothing, bad events go to a dead-letter topic | [ADR 0005](docs/adr/0005-analytics-read-model-from-kafka.md) |
+| Model-written SQL against production data | Separate read-only DB login on its own pool, parser + fail-closed token check, timeouts, size limits, audit log | [ADR 0006](docs/adr/0006-guardrails-for-generated-sql.md) |
 | Deadlocks on multi-line orders | Lines reserved in SKU order, all or nothing | [InventoryService](src/main/java/dev/stockflow/inventory/internal/InventoryService.java) |
 
 ### Order state machine
@@ -107,10 +112,22 @@ curl -s -X POST localhost:8080/api/orders/{id}/ship
 | `POST /api/inventory`, `POST /api/inventory/{sku}/restock` | add product / add stock |
 | `PUT /api/inventory/{sku}/reorder-point` | change when a product counts as low stock |
 | `GET /api/analytics/daily-sales?sku=&from=&to=` | units ordered, rejected, cancelled and shipped per day (max 366 days) |
+| `POST /api/ai/questions` | a question in plain language (EN/PL/RU) → the SQL that was run, the rows and a short answer · `422` not answerable · `503` model unavailable |
 | `GET /actuator/modulith` | module structure at runtime |
 
 Reserved orders must be paid within 15 minutes (`stockflow.orders.payment-timeout`). A background
 job cancels overdue orders and returns their stock.
+
+### Ask the data
+
+Needs [Ollama](https://ollama.com) with the model (about 5 GB): `ollama pull qwen2.5-coder:7b`.
+
+```bash
+curl -s localhost:8080/api/ai/questions -H 'Content-Type: application/json' \
+  -d '{"question":"Which 3 days in November had the most units ordered?"}'
+```
+
+The answer includes the SQL that produced it. Everything else works without Ollama.
 
 To get a few months of sales history for every product (for charts and forecasts), start with the
 `demo` profile: `SPRING_PROFILES_ACTIVE=demo ./mvnw spring-boot:run`. It fills past days that have
@@ -140,6 +157,10 @@ Coverage report: `target/site/jacoco/index.html`. The build fails below 80% line
 | `SalesProjectionIT` | orders reach daily sales through Kafka; a redelivered event counts once; a malformed one goes to the dead-letter topic without blocking the next; days follow the shop's time zone |
 | `SalesHistoryGeneratorIT`, `DemandModelTest` | demo history is reproducible, realistic (weekly pattern, trend) and never overwrites real sales |
 | `OrderEventContractTest` | analytics reads exactly the JSON the orders module publishes |
+| `SqlGuardTest` | 69 cases: valid report queries pass; writes, other tables, dangerous functions and the attacks from the security review are refused |
+| `ReadOnlyQueryRunnerIT` | with the guard skipped on purpose, the database still refuses: other tables, writes, role reset, slow and huge queries |
+| `DataQuestionsIT` | the whole question flow with a scripted model: answer, repair after a rejection or timeout, give up, model down, audit log |
+| `TextToSqlEval` (manual, `-Peval`) | accuracy on 30 questions against the real model: see ADR 0006 |
 | `OrderTest`, `OrderLineTest`, `OrderStatusTest` | the aggregate, its value objects, and all 36 state transitions against the spec |
 
 ## Roadmap
@@ -148,8 +169,9 @@ Coverage report: `target/site/jacoco/index.html`. The build fails below 80% line
 - [x] **Warehouse basics:** payment timeout, stock journal, reorder points, Swagger UI, coverage gate
 - [x] **Analytics:** Kafka consumer → daily sales read model, idempotent, dead-letter topic, demo history
 - [ ] **Observability:** Micrometer metrics, tracing, k6 load test with p95 numbers
-- [ ] **AI:** natural-language questions about the data (read-only SQL with guardrails), reorder
-  forecast, PL/EN product descriptions. Spring AI, local and free via Ollama
+- [x] **AI, part 1:** questions about the data in plain language, with SQL guardrails, an audit log
+  and a measured accuracy. Spring AI, local and free via Ollama
+- [ ] **AI, part 2:** reorder forecast (formulas in code, the model explains), PL/EN product descriptions
 - [ ] **Admin:** React dashboard for orders, stock and AI answers
 - [ ] **Cloud:** AWS on a free-tier budget, Terraform, deploy from GitHub Actions
 
@@ -162,5 +184,6 @@ Full product description (RU): [docs/PROJECT.md](docs/PROJECT.md)
 - [0003 Oversell protection](docs/adr/0003-oversell-protection.md)
 - [0004 Locking order status changes](docs/adr/0004-locking-order-status-changes.md)
 - [0005 Analytics read model fed from Kafka](docs/adr/0005-analytics-read-model-from-kafka.md)
+- [0006 Guardrails for SQL written by a language model](docs/adr/0006-guardrails-for-generated-sql.md)
 
 Code conventions: [docs/CONVENTIONS.md](docs/CONVENTIONS.md)

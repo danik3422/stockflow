@@ -31,6 +31,8 @@
 		<spring-modulith.version>2.1.2</spring-modulith.version>
 		<springdoc.version>3.2.1</springdoc.version>
 		<jacoco.version>0.8.16</jacoco.version>
+		<spring-ai.version>2.1.0</spring-ai.version>
+		<jsqlparser.version>5.4</jsqlparser.version>
 	</properties>
 	<dependencies>
 		<dependency>
@@ -61,6 +63,22 @@
 			<groupId>org.springdoc</groupId>
 			<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
 			<version>${springdoc.version}</version>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.ai</groupId>
+			<artifactId>spring-ai-starter-model-ollama</artifactId>
+			<exclusions>
+				<!-- HTTP/3 native libraries for every platform; Ollama is called over HTTP/1.1. -->
+				<exclusion>
+					<groupId>io.netty</groupId>
+					<artifactId>netty-codec-native-quic</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
+		<dependency>
+			<groupId>com.github.jsqlparser</groupId>
+			<artifactId>jsqlparser</artifactId>
+			<version>${jsqlparser.version}</version>
 		</dependency>
 		<dependency>
 			<groupId>org.flywaydb</groupId>
@@ -173,6 +191,13 @@
 				<type>pom</type>
 				<scope>import</scope>
 			</dependency>
+			<dependency>
+				<groupId>org.springframework.ai</groupId>
+				<artifactId>spring-ai-bom</artifactId>
+				<version>${spring-ai.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
 		</dependencies>
 	</dependencyManagement>
 
@@ -239,5 +264,18 @@
 			</plugin>
 		</plugins>
 	</build>
+
+	<profiles>
+		<!-- Text-to-SQL accuracy against the real model: ./mvnw verify -Peval (needs Ollama). -->
+		<profile>
+			<id>eval</id>
+			<properties>
+				<it.test>TextToSqlEval</it.test>
+				<test>none</test>
+				<surefire.failIfNoSpecifiedTests>false</surefire.failIfNoSpecifiedTests>
+				<jacoco.skip>true</jacoco.skip>
+			</properties>
+		</profile>
+	</profiles>
 
 </project>
