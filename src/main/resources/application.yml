@@ -77,6 +77,11 @@ stockflow:
     retries: 3
     retry-interval: 1s
     demo-history-days: 0
+  security:
+    # Access tokens from POST /api/auth/token. Without token-secret a random key is used per start.
+    token-ttl: 15m
+    token-secret: ${TOKEN_SECRET:}
+    # Sign-ins are defined per environment (see application-demo.yml); none by default.
   ai:
     schema: ai
     reader:

@@ -96,7 +96,7 @@ class ApiErrorsIT extends IntegrationTest {
 
 	@Test
 	void restockingUnknownSkuIsNotFound() {
-		var response = http.post()
+		var response = asStaff.post()
 			.uri("/api/inventory/{sku}/restock", uniqueSku())
 			.body(Map.of("quantity", 1))
 			.retrieve()
@@ -107,7 +107,7 @@ class ApiErrorsIT extends IntegrationTest {
 
 	@Test
 	void negativeReorderPointIsBadRequest() {
-		var response = http.put()
+		var response = asStaff.put()
 			.uri("/api/inventory/{sku}/reorder-point", givenProduct(1))
 			.body(Map.of("reorderPoint", -1))
 			.retrieve()
@@ -120,7 +120,7 @@ class ApiErrorsIT extends IntegrationTest {
 	void duplicateSkuIsConflictWithoutLeakingSql() {
 		var sku = givenProduct(1);
 
-		var response = http.post()
+		var response = asStaff.post()
 			.uri("/api/inventory")
 			.body(Map.of("sku", sku, "name", "Again", "quantity", 1, "reorderPoint", 0))
 			.retrieve()
@@ -135,14 +135,14 @@ class ApiErrorsIT extends IntegrationTest {
 	@ValueSource(strings = { "sku=A&from=2026-03-02&to=2026-03-01", "sku=A&from=2025-01-01&to=2026-01-02",
 			"sku=A&from=yesterday&to=2026-03-01", "from=2026-03-01&to=2026-03-02", "sku=&from=2026-03-01&to=2026-03-02" })
 	void invalidSalesQueryIsBadRequest(String query) {
-		var response = http.get().uri("/api/analytics/daily-sales?" + query).retrieve().toEntity(JSON_OBJECT);
+		var response = asManager.get().uri("/api/analytics/daily-sales?" + query).retrieve().toEntity(JSON_OBJECT);
 
 		assertProblem(response, HttpStatus.BAD_REQUEST);
 	}
 
 	@Test
 	void salesQueryOfExactly366DaysIsAllowed() {
-		var response = http.get()
+		var response = asManager.get()
 			.uri("/api/analytics/daily-sales?sku=A&from=2024-01-01&to=2024-12-31")
 			.retrieve()
 			.toBodilessEntity();

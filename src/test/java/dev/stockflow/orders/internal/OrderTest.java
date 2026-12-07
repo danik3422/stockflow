@@ -19,7 +19,7 @@ class OrderTest {
 	private static final Instant NOW = Instant.parse("2026-12-04T10:00:00Z");
 	private static final Instant DUE = NOW.plus(Duration.ofMinutes(15));
 
-	private final Order order = Order.create("key", "hash", List.of(new OrderLine("SKU-1", 2)), NOW);
+	private final Order order = Order.create("alice", "key", "hash", List.of(new OrderLine("SKU-1", 2)), NOW);
 
 	@Test
 	void newOrderStartsInNew() {
@@ -28,7 +28,7 @@ class OrderTest {
 
 	@Test
 	void orderWithoutLinesIsInvalid() {
-		assertThatThrownBy(() -> Order.create("key", "hash", List.of(), NOW)).isInstanceOf(InvalidOrderException.class);
+		assertThatThrownBy(() -> Order.create("alice", "key", "hash", List.of(), NOW)).isInstanceOf(InvalidOrderException.class);
 	}
 
 	@Test

@@ -1,4 +1,22 @@
 # Demo data: SPRING_PROFILES_ACTIVE=demo ./mvnw spring-boot:run
+# Known passwords below, so the demo is reachable from this machine only.
+server:
+  address: 127.0.0.1
 stockflow:
   analytics:
     demo-history-days: 180
+  security:
+    # Demo sign-ins; the password is the username. Never use this profile outside a laptop.
+    users:
+      - username: customer
+        password: "{bcrypt}$2y$10$mN26yIoIoGOsL0.HhNYYZui/7ofnXmfbBfHoV6Pa31RcawzVeDHNW"
+        roles: [CUSTOMER]
+      - username: staff
+        password: "{bcrypt}$2y$10$nPQ6.ix0cn6hQBEWPtI67OPfao.7m/xJw6EkfnTBvJPwSTseYAD/O"
+        roles: [STAFF]
+      - username: manager
+        password: "{bcrypt}$2y$10$/6r5Xnao7otP92t3p2zAnOISRBPQtOlvx0ao3Y32UZtAX2yut7f7u"
+        roles: [MANAGER, STAFF]
+      - username: payments
+        password: "{bcrypt}$2y$10$UJyuaO7xUby1RcHON6gLqet/8TR7tkektFCPUSmi82TBWb6UsxT.K"
+        roles: [PAYMENTS]

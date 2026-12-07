@@ -124,7 +124,7 @@ class TextToSqlEval {
 			for (int line = 0; line <= random.nextInt(3); line++) {
 				lines.merge(orderable.get(random.nextInt(orderable.size())), 1 + random.nextInt(5), Integer::sum);
 			}
-			var order = orders.place(UUID.randomUUID().toString(), lines).order();
+			var order = orders.place("eval", UUID.randomUUID().toString(), lines).order();
 			switch (i % 5) {
 				case 0 -> orders.pay(order.id());
 				case 1 -> orders.ship(orders.pay(order.id()).id());
@@ -134,7 +134,7 @@ class TextToSqlEval {
 			}
 		}
 		for (int i = 0; i < 3; i++) {
-			orders.place(UUID.randomUUID().toString(), Map.of("LABEL-A6", 1_000));
+			orders.place("eval", UUID.randomUUID().toString(), Map.of("LABEL-A6", 1_000));
 		}
 		awaitAnalyticsCaughtUp();
 	}

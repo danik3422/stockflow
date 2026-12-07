@@ -59,20 +59,23 @@ class OrderService implements Orders {
 	 * transaction after the first attempt failed.
 	 */
 	@Override
-	public Placement place(String idempotencyKey, Map<String, Integer> quantitiesBySku) {
+	public Placement place(String customer, String idempotencyKey, Map<String, Integer> quantitiesBySku) {
 		Assert.state(!TransactionSynchronizationManager.isActualTransactionActive(),
 				"place() manages its own transactions and must not be called inside one");
+		Assert.isTrue(customer != null && !customer.isBlank() && customer.length() <= Orders.MAX_CUSTOMER_LENGTH,
+				"customer must be 1.." + Orders.MAX_CUSTOMER_LENGTH + " characters");
 		requireValidKey(idempotencyKey);
 		var lines = normalize(quantitiesBySku);
 		var fingerprint = RequestFingerprint.of(lines);
 		try {
-			return transaction.execute(status -> placeOnce(idempotencyKey, fingerprint, lines));
+			return transaction.execute(status -> placeOnce(customer, idempotencyKey, fingerprint, lines));
 		}
 		catch (DataIntegrityViolationException e) {
 			if (!violates(e, OrderRepository.IDEMPOTENCY_KEY_CONSTRAINT)) {
 				throw e;
 			}
-			return transaction.execute(status -> replay(findRaceWinner(idempotencyKey), idempotencyKey, fingerprint));
+			return transaction.execute(
+					status -> replay(findRaceWinner(customer, idempotencyKey), idempotencyKey, fingerprint));
 		}
 		catch (UnknownSkuException e) {
 			throw new InvalidOrderException(e.getMessage());
@@ -83,6 +86,15 @@ class OrderService implements Orders {
 	@Transactional(readOnly = true)
 	public OrderView get(UUID id) {
 		return orders.findById(id).map(Order::toView).orElseThrow(() -> new OrderNotFoundException(id));
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public OrderView getOwn(UUID id, String customer) {
+		return orders.findById(id)
+			.filter(order -> order.placedBy(customer))
+			.map(Order::toView)
+			.orElseThrow(() -> new OrderNotFoundException(id));
 	}
 
 	@Override
@@ -107,6 +119,16 @@ class OrderService implements Orders {
 	@Transactional
 	public OrderView cancel(UUID id) {
 		return cancelAndRelease(lockForChange(id), StatusReason.CUSTOMER_REQUEST);
+	}
+
+	@Override
+	@Transactional
+	public OrderView cancelOwn(UUID id, String customer) {
+		var order = lockForChange(id);
+		if (!order.placedBy(customer)) {
+			throw new OrderNotFoundException(id);
+		}
+		return cancelAndRelease(order, StatusReason.CUSTOMER_REQUEST);
 	}
 
 	/**
@@ -146,13 +168,13 @@ class OrderService implements Orders {
 		return cancelled;
 	}
 
-	private Placement placeOnce(String key, String fingerprint, List<OrderLine> lines) {
-		var existing = orders.findByIdempotencyKey(key);
+	private Placement placeOnce(String customer, String key, String fingerprint, List<OrderLine> lines) {
+		var existing = orders.findByCustomerAndIdempotencyKey(customer, key);
 		if (existing.isPresent()) {
 			return replay(existing.get(), key, fingerprint);
 		}
 		var now = clock.instant();
-		var order = orders.saveAndFlush(Order.create(key, fingerprint, lines, now));
+		var order = orders.saveAndFlush(Order.create(customer, key, fingerprint, lines, now));
 		var event = inventory.tryReserve(order.id(), reservationOf(order))
 				? order.reserve(now.plus(properties.paymentTimeout()), now)
 				: order.reject(StatusReason.INSUFFICIENT_STOCK, now);
@@ -160,8 +182,8 @@ class OrderService implements Orders {
 		return new Placement(order.toView(), false);
 	}
 
-	private Order findRaceWinner(String key) {
-		return orders.findByIdempotencyKey(key)
+	private Order findRaceWinner(String customer, String key) {
+		return orders.findByCustomerAndIdempotencyKey(customer, key)
 			.orElseThrow(() -> new IllegalStateException("Idempotency key clashed but no order holds it: " + key));
 	}
 

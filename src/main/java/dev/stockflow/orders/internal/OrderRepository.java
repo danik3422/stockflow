@@ -13,10 +13,10 @@ import org.springframework.data.jpa.repository.Query;
 
 interface OrderRepository extends JpaRepository<Order, UUID> {
 
-	/** Name of the unique constraint that makes placement idempotent (see V1 migration). */
-	String IDEMPOTENCY_KEY_CONSTRAINT = "orders_idempotency_key_uk";
+	/** Name of the unique constraint that makes placement idempotent (see V11 migration). */
+	String IDEMPOTENCY_KEY_CONSTRAINT = "orders_customer_idempotency_key_uk";
 
-	Optional<Order> findByIdempotencyKey(String idempotencyKey);
+	Optional<Order> findByCustomerAndIdempotencyKey(String customer, String idempotencyKey);
 
 	/**
 	 * Loads an order and locks its row until the transaction ends. Every status change goes through

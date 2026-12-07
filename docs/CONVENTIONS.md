@@ -42,6 +42,14 @@ Rules this codebase follows. New code should look like the code around it.
 - A message that cannot be processed goes to a dead-letter topic with an error log; it must never
   block the partition.
 
+## Security
+
+- Who may call an endpoint is decided only in `SecurityConfiguration`. A new endpoint is refused
+  until it gets a rule there, together with a case in `AccessControlIT`.
+- Controllers check ownership, not roles: pass the caller's name to the module
+  (`getOwn(id, customer)`); someone else's resource is "not found", never "forbidden".
+- Anything a client chooses (idempotency keys, filters) is scoped to the caller.
+
 ## AI
 
 - All model calls go through `LanguageModel` (no prompt templates, bounded concurrency).

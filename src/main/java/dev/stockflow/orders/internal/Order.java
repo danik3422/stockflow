@@ -37,6 +37,10 @@ class Order {
 	@Id
 	private UUID id;
 
+	/** Who placed the order: the caller's username. Idempotency keys are unique per customer. */
+	@Column(nullable = false, updatable = false)
+	private String customer;
+
 	@Column(name = "idempotency_key", nullable = false, updatable = false)
 	private String idempotencyKey;
 
@@ -71,12 +75,13 @@ class Order {
 	protected Order() {
 	}
 
-	static Order create(String idempotencyKey, String requestHash, List<OrderLine> lines, Instant now) {
+	static Order create(String customer, String idempotencyKey, String requestHash, List<OrderLine> lines, Instant now) {
 		if (lines.isEmpty()) {
 			throw new InvalidOrderException("Order must have at least one line");
 		}
 		var order = new Order();
 		order.id = UUID.randomUUID();
+		order.customer = customer;
 		order.idempotencyKey = idempotencyKey;
 		order.requestHash = requestHash;
 		order.status = OrderStatus.NEW;
@@ -125,6 +130,10 @@ class Order {
 		return id;
 	}
 
+	boolean placedBy(String customer) {
+		return this.customer.equals(customer);
+	}
+
 	String requestHash() {
 		return requestHash;
 	}
@@ -138,7 +147,7 @@ class Order {
 	}
 
 	OrderView toView() {
-		return new OrderView(id, status, statusReason, paymentDueAt, lineViews(), createdAt, updatedAt);
+		return new OrderView(id, customer, status, statusReason, paymentDueAt, lineViews(), createdAt, updatedAt);
 	}
 
 	private List<OrderLineView> lineViews() {

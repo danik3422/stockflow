@@ -166,7 +166,7 @@ class DataQuestionsIT extends IntegrationTest {
 	}
 
 	private <T> ResponseEntity<T> ask(String question, Class<T> type) {
-		return http.post().uri("/api/ai/questions").body(Map.of("question", question)).retrieve().toEntity(type);
+		return asManager.post().uri("/api/ai/questions").body(Map.of("question", question)).retrieve().toEntity(type);
 	}
 
 	private Map<String, Object> auditOf(String question) {

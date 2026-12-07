@@ -32,7 +32,7 @@ class ReorderPointIT extends IntegrationTest {
 	void raisingReorderPointAboveAvailableMakesProductLowStock() {
 		var sku = givenProduct(10);
 
-		var updated = http.put()
+		var updated = asStaff.put()
 			.uri("/api/inventory/{sku}/reorder-point", sku)
 			.body(Map.of("reorderPoint", 12))
 			.retrieve()
@@ -43,7 +43,7 @@ class ReorderPointIT extends IntegrationTest {
 	}
 
 	private List<String> lowStockSkus() {
-		List<StockLevel> levels = http.get()
+		List<StockLevel> levels = asStaff.get()
 			.uri("/api/inventory/low-stock")
 			.retrieve()
 			.body(new ParameterizedTypeReference<>() {

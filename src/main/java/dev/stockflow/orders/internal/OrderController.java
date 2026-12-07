@@ -8,14 +8,17 @@ import java.util.stream.Collectors;
 import dev.stockflow.orders.OrderStatus;
 import dev.stockflow.orders.OrderView;
 import dev.stockflow.orders.Orders;
+import dev.stockflow.security.Roles;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -44,7 +47,7 @@ class OrderController {
 			@Positive @Max(MAX_QUANTITY_PER_LINE) int quantity) {
 	}
 
-	record PlaceOrderRequest(@NotEmpty @Size(max = 50) List<@Valid LineRequest> lines) {
+	record PlaceOrderRequest(@NotEmpty @Size(max = 50) List<@Valid @NotNull LineRequest> lines) {
 	}
 
 	/**
@@ -53,11 +56,11 @@ class OrderController {
 	 */
 	@PostMapping
 	ResponseEntity<OrderView> place(@RequestHeader(IDEMPOTENCY_KEY) @Size(max = Orders.MAX_IDEMPOTENCY_KEY_LENGTH) String key,
-			@Valid @RequestBody PlaceOrderRequest body) {
+			@Valid @RequestBody PlaceOrderRequest body, Authentication caller) {
 		var lines = body.lines()
 			.stream()
 			.collect(Collectors.toMap(LineRequest::sku, LineRequest::quantity, Integer::sum));
-		var placement = orders.place(key, lines);
+		var placement = orders.place(caller.getName(), key, lines);
 		var order = placement.order();
 		var status = order.status() == OrderStatus.REJECTED ? HttpStatus.CONFLICT
 				: placement.replayed() ? HttpStatus.OK : HttpStatus.CREATED;
@@ -67,9 +70,10 @@ class OrderController {
 			.body(order);
 	}
 
+	/** Staff see any order; a customer sees only their own (anything else is 404). */
 	@GetMapping("/{id}")
-	OrderView get(@PathVariable UUID id) {
-		return orders.get(id);
+	OrderView get(@PathVariable UUID id, Authentication caller) {
+		return Roles.has(caller, Roles.STAFF) ? orders.get(id) : orders.getOwn(id, caller.getName());
 	}
 
 	@PostMapping("/{id}/pay")
@@ -83,7 +87,7 @@ class OrderController {
 	}
 
 	@PostMapping("/{id}/cancel")
-	OrderView cancel(@PathVariable UUID id) {
-		return orders.cancel(id);
+	OrderView cancel(@PathVariable UUID id, Authentication caller) {
+		return Roles.has(caller, Roles.STAFF) ? orders.cancel(id) : orders.cancelOwn(id, caller.getName());
 	}
 }

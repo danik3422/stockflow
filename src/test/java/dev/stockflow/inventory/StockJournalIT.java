@@ -59,7 +59,7 @@ class StockJournalIT extends IntegrationTest {
 	}
 
 	private List<StockMovement> journalPage(String sku, long after, int limit) {
-		return http.get()
+		return asStaff.get()
 			.uri("/api/inventory/{sku}/movements?after={after}&limit={limit}", sku, after, limit)
 			.retrieve()
 			.body(new ParameterizedTypeReference<>() {
